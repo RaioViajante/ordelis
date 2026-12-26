@@ -22,17 +22,13 @@ class TestEnsureSession(unittest.TestCase):
     @patch("runtime.session.manager._is_pid_alive", return_value=True)
     @patch("runtime.session.manager._launch_daemon")
     def test_ensure_creates_new_session(self, mock_launch, mock_alive) -> None:
-        # Simulate daemon writing state with pid after launch
-        from runtime.session.state import session_dir
         def _fake_launch(repo_root, name):
-            sdir = session_dir(repo_root, name)
-            sdir.mkdir(parents=True, exist_ok=True)
-            (sdir / "sock").touch()
             st = SessionState(name=name, provider="claude", pid=12345, status="active", repo_root=repo_root)
             save_state(repo_root, st)
         mock_launch.side_effect = _fake_launch
 
-        state = ensure_session("claude", repo_root=self.tmp, name="test-ensure")
+        with patch("runtime.session.client.ping_session", return_value=True):
+            state = ensure_session("claude", repo_root=self.tmp, name="test-ensure")
         self.assertEqual(state.name, "test-ensure")
         self.assertEqual(state.provider, "claude")
         mock_launch.assert_called_once()

@@ -50,7 +50,7 @@ Browse and filter sessions; open a session's history; resume or stop one; follow
 
 ## Current implementation
 
-- *Working, inherited CLI.* `mco session` starts, lists, sends to, broadcasts to, stops, resumes, cancels and shows the history and queue of persistent sessions, backed by a local daemon. It records history and logs. By default it writes them inside the repository's `.mco/sessions`, which the [MVP plan](../implementation/synapse-mvp-plan.md#inherited-capability-audit) flags as unsuitable for private state. The daemon uses a Unix-domain socket and its behavior on Windows is unverified. A known race when a session starts or resumes is tracked in [#23](https://github.com/RaioViajante/ordelis/issues/23).
+- *Working, inherited CLI.* `mco session` starts, lists, sends to, broadcasts to, stops, resumes, cancels and shows the history and queue of persistent sessions, backed by a local daemon. It records history and logs. By default it writes them inside the repository's `.mco/sessions`, which the [MVP plan](../implementation/synapse-mvp-plan.md#inherited-capability-audit) flags as unsuitable for private state. The daemon uses a Unix-domain socket and its behavior on Windows is unverified. When starting or resuming a daemon, the CLI waits up to five seconds for a successful ping and a live process ID ([#23](https://github.com/RaioViajante/ordelis/issues/23)).
 - *Prototype.* The Sessions page, a session detail view and a continuity panel, all over invented data. They resume nothing.
 - *Planned.* Everything that relates sessions to tasks, handoffs, summaries, recovery and persistent task metadata.
 

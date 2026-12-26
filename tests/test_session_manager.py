@@ -2,16 +2,17 @@
 from __future__ import annotations
 
 import os
+import socket
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch, MagicMock
 
-from runtime.session.state import SessionState, save_state, load_state, load_history
+from runtime.session.state import SessionState, save_state, load_state, load_history, session_dir
 from tests.session_helpers import wait_for_daemon_ready
 from runtime.session.daemon import run_daemon
 from runtime.session.client import send_prompt, ping_session, stop_session as client_stop, broadcast_prompt
-from runtime.session.manager import _is_pid_alive
+from runtime.session.manager import _is_pid_alive, start_session, resume_session
 
 
 class TestIsAlivePid(unittest.TestCase):
@@ -34,6 +35,74 @@ class _DaemonTestBase(unittest.TestCase):
     def _stop_daemon(self, repo_root: str, name: str, thread: threading.Thread) -> None:
         client_stop(repo_root, name)
         thread.join(timeout=5)
+
+
+class TestManagerReadiness(_DaemonTestBase):
+    def test_start_and_resume_wait_for_listen(self) -> None:
+        for resume in (False, True):
+            with self.subTest(resume=resume), tempfile.TemporaryDirectory() as tmp:
+                bound = threading.Event()
+                release = threading.Event()
+
+                class DelayedSocket(socket.socket):
+                    def listen(self, backlog):
+                        bound.set()
+                        release.wait(timeout=3)
+                        super().listen(backlog)
+
+                    def connect(self, address):
+                        try:
+                            super().connect(address)
+                        finally:
+                            # Hold listen until the first readiness probe has tried to connect.
+                            release.set()
+
+                thread = threading.Thread(target=run_daemon, args=(tmp, "race"), daemon=True)
+
+                def launch(repo_root, name):
+                    thread.start()
+                    self.assertTrue(bound.wait(timeout=3))
+
+                if resume:
+                    save_state(tmp, SessionState(
+                        name="race", provider="claude", status="stopped", repo_root=tmp, turn_count=2,
+                    ))
+                with patch.object(socket, "socket", DelayedSocket), patch(
+                    "runtime.session.manager._launch_daemon", side_effect=launch
+                ):
+                    try:
+                        state = resume_session(tmp, "race") if resume else start_session("claude", tmp, "race")
+                        self.assertTrue(release.is_set())
+                        self.assertEqual(state.status, "active")
+                        self.assertEqual(state.pid, os.getpid())
+                        self.assertEqual(state.turn_count, 2 if resume else 0)
+                        self.assertEqual(load_history(tmp, "race"), [])
+                        self.assertEqual(load_state(tmp, "race"), state)
+                    finally:
+                        release.set()
+                        wait_for_daemon_ready(thread, tmp, "race")
+                        self._stop_daemon(tmp, "race", thread)
+
+    @patch("runtime.session.manager.time")
+    @patch("runtime.session.manager._launch_daemon")
+    def test_no_listener_marks_session_crashed(self, launch, clock) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            def stale_socket(repo_root, name):
+                (session_dir(repo_root, name) / "sock").touch()
+                save_state(tmp, SessionState(name=name, provider="claude", pid=os.getpid(), repo_root=tmp))
+
+            launch.side_effect = stale_socket
+            clock.monotonic.return_value = 0.0
+
+            def expire(_delay):
+                clock.monotonic.return_value = 5.0
+
+            clock.sleep.side_effect = expire
+            with self.assertRaisesRegex(ValueError, "daemon failed to start"):
+                start_session("claude", tmp, "stale")
+            state = load_state(tmp, "stale")
+            self.assertEqual(state.status, "crashed")
+            self.assertIsNone(state.pid)
 
 
 class TestSessionStartStopPing(_DaemonTestBase):

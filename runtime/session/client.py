@@ -134,10 +134,10 @@ def send_prompt_nowait(
         client.close()
 
 
-def ping_session(repo_root: str, name: str) -> bool:
+def ping_session(repo_root: str, name: str, *, timeout: float = 5.0) -> bool:
     """Check if a session daemon is alive."""
     sock_path = _socket_path(repo_root, name)
-    result = _send_request(sock_path, {"action": "ping"}, timeout=5.0)
+    result = _send_request(sock_path, {"action": "ping"}, timeout=timeout)
     return result.get("status") == "pong"
 
 

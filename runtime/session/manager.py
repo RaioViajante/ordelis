@@ -66,6 +66,32 @@ def _is_pid_alive(pid: int) -> bool:
         return False
 
 
+def _launch_and_wait(repo_root: str, name: str, error: str) -> SessionState:
+    """The socket exists at bind(), before listen() and the daemon's PID write."""
+    from .client import ping_session
+
+    _launch_daemon(repo_root, name)
+    deadline = time.monotonic() + 5.0
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            ready = ping_session(repo_root, name, timeout=remaining)
+        except OSError:
+            # The daemon can exit or replace a stale socket during the probe.
+            ready = False
+        if ready:
+            state = load_state(repo_root, name)
+            if state and state.status == "active" and state.pid and _is_pid_alive(state.pid):
+                return state
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+
+    state = load_state(repo_root, name)
+    if state:
+        state.status = "crashed"
+        state.pid = None
+        save_state(repo_root, state)
+    raise ValueError(error)
+
+
 def start_session(
     provider: str,
     repo_root: str = ".",
@@ -95,30 +121,10 @@ def start_session(
     )
     save_state(repo_root, state)
 
-    # Launch daemon as a detached subprocess that outlives the parent.
-    # Uses `python -c` to import and run the daemon function.
-    _launch_daemon(repo_root, name)
-
-    # Wait for socket to appear (daemon writes it on successful bind)
-    sock_path = session_dir(repo_root, name) / "sock"
-    for _ in range(100):  # 5 seconds
-        if sock_path.exists():
-            break
-        time.sleep(0.05)
-
-    # Verify daemon actually started
-    state = load_state(repo_root, name)
-    if state is None or not state.pid or not _is_pid_alive(state.pid):
-        # Daemon failed to start
-        if state:
-            state.status = "crashed"
-            state.pid = None
-            save_state(repo_root, state)
-        raise ValueError(
-            "Session '{}' daemon failed to start. Check .mco/sessions/{}/agent.stderr.log".format(name, name)
-        )
-
-    return state
+    return _launch_and_wait(
+        repo_root, name,
+        "Session '{}' daemon failed to start. Check .mco/sessions/{}/agent.stderr.log".format(name, name),
+    )
 
 
 def stop_session(repo_root: str, name: str) -> bool:
@@ -234,21 +240,4 @@ def resume_session(repo_root: str, name: str, provider: Optional[str] = None) ->
     state.status = "active"
     save_state(repo_root, state)
 
-    _launch_daemon(repo_root, name)
-
-    # Wait for socket
-    sock_path = session_dir(repo_root, name) / "sock"
-    for _ in range(100):
-        if sock_path.exists():
-            break
-        time.sleep(0.05)
-
-    state = load_state(repo_root, name)
-    if state is None or not state.pid or not _is_pid_alive(state.pid):
-        if state:
-            state.status = "crashed"
-            state.pid = None
-            save_state(repo_root, state)
-        raise ValueError("Session '{}' daemon failed to resume".format(name))
-
-    return state
+    return _launch_and_wait(repo_root, name, "Session '{}' daemon failed to resume".format(name))

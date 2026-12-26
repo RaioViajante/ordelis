@@ -153,7 +153,7 @@ No agent merges into the main branch without the user's authorization.
 
 **Today**
 
-- *Working, inherited CLI.* `mco session` starts, lists, sends to, stops, resumes and shows the history of persistent agent sessions. By default it stores them inside the repository, which is unsuitable for private state, and it uses a Unix-domain socket whose behavior on Windows is unverified. Issue [#23](https://github.com/RaioViajante/ordelis/issues/23) concerns a readiness race when a session starts or resumes.
+- *Working, inherited CLI.* `mco session` starts, lists, sends to, stops, resumes and shows the history of persistent agent sessions. By default it stores them inside the repository, which is unsuitable for private state, and it uses a Unix-domain socket whose behavior on Windows is unverified. Start and resume check that the new daemon answers a ping ([#23](https://github.com/RaioViajante/ordelis/issues/23)).
 - *Prototype.* The Sessions page and a session detail view over sample data.
 - *Planned.* Task-to-session relations, handoffs, and cross-provider continuity. Existing sessions are provider sessions, not a shared memory.
 
